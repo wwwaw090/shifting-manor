@@ -1,0 +1,5 @@
+# The Shifting Manor — Python dependencies
+# The game logic uses only the Python standard library (zero app dependencies).
+# Gunicorn is the WSGI server used by Render (and other Python web hosts)
+# to serve the `application` object in server.py.
+gunicorn==23.0.0
