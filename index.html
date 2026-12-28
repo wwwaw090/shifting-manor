@@ -71,7 +71,7 @@
 
   /* ---------- In-game HUD ---------- */
   #gameScreen { position: absolute; inset: 0; }
-  #gameCanvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; }
+  #gameCanvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 
   #topHud {
     position: absolute; top: 0; left: 0; right: 0; z-index: 10;
@@ -96,7 +96,7 @@
     position: absolute; bottom: 60px; left: 50%; transform: translateX(-50%); z-index: 10;
     display: flex; align-items: center; gap: 10px;
     background: rgba(5,7,15,0.7); border: 2px solid rgba(217,180,92,0.5); border-radius: 10px;
-    padding: 10px 18px; pointer-events: none; opacity: 0; transition: opacity 0.2s ease;
+    padding: 10px 18px; pointer-events: none; opacity: 0; transition: opacity 0.15s ease;
   }
   #prompt.show { opacity: 1; }
   #prompt .key {
@@ -180,7 +180,7 @@
   <!-- TITLE -->
   <div id="titleScreen">
     <h1>THE SHIFTING MANOR</h1>
-    <div class="tag">A co-op puzzle roguelite · choose your path through the manor</div>
+    <div class="tag">A co-op puzzle roguelite · guide your explorer through the manor</div>
     <div class="title-form">
       <label>Your name
         <input type="text" id="nameInput" maxlength="20" placeholder="Wanderer">
@@ -191,7 +191,7 @@
       <button class="btn" id="joinBtn">ENTER THE MANOR</button>
     </div>
     <div class="title-controls">
-      <span><b>◀ ▶ ▲ ▼</b> move</span>
+      <span><b>WASD / Arrows</b> move your explorer</span>
       <span><b>E</b> interact</span>
       <span><b>Doors</b> offer room choices</span>
     </div>
@@ -215,7 +215,7 @@
     </div>
 
     <div id="controls">
-      <span><b>◀ ▶ ▲ ▼ / WASD</b> move</span>
+      <span><b>WASD / Arrows</b> move</span>
       <span><b>E</b> interact</span>
     </div>
 
@@ -251,7 +251,7 @@
 "use strict";
 
 /* ============================================================
-   The Shifting Manor — first-person client (drafting edition)
+   The Shifting Manor — top-down third-person board-game client
    ============================================================ */
 
 const SYMBOLS = [" Moon", " Sun", " Star", " Crown"];
@@ -272,9 +272,14 @@ let assets = {};
 let audio = {};
 let audioCtx = null;
 let runeGuess = [0, 0, 0];
-let moveAnim = null;
-let bobT = 0;
 let pendingChoice = null;  // { cell, choices: [kinds] }
+let moving = false;        // locked while transitioning through a door
+
+/* local player continuous position within the current room, in [0,1] room-local coords */
+let localPos = { x: 0.5, y: 0.5 };
+let facing = "S";          // N S E W
+let walkPhase = 0;
+let lastTs = 0;
 
 /* ---------------- asset & audio loading ---------------- */
 
@@ -292,7 +297,7 @@ function loadAudio(src) {
   });
 }
 async function loadAll() {
-  const imgs = ["floor", "wall", "door", "gate", "key", "pedestal", "plates", "chamber_door", "torch", "ui_panel"];
+  const imgs = ["floor", "wall", "door", "key", "pedestal", "plates", "chamber_door", "torch", "character", "ui_panel"];
   for (const n of imgs) assets[n] = await loadImage("assets/" + n + ".png");
   const auds = ["intro", "join", "key", "wrong", "solved", "gate", "chamber", "day", "win", "blocked"];
   for (const n of auds) audio[n] = await loadAudio("audio/" + n + ".mp3");
@@ -311,7 +316,7 @@ function sfx(type) {
     if (type === "step") {
       const o = audioCtx.createOscillator(), g = audioCtx.createGain();
       o.type = "square"; o.frequency.setValueAtTime(120, t); o.frequency.exponentialRampToValueAtTime(50, t + 0.08);
-      g.gain.setValueAtTime(0.05, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
+      g.gain.setValueAtTime(0.04, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
       o.connect(g); g.connect(audioCtx.destination); o.start(t); o.stop(t + 0.1);
     } else if (type === "door") {
       const o = audioCtx.createOscillator(), g = audioCtx.createGain();
@@ -353,6 +358,7 @@ async function pollState() {
       if (!logSeen) logSeen = new Set();
       for (const line of data.log) { if (!logSeen.has(line)) logSeen.add(line); }
     }
+    // keep local player's room in sync if the server moved us (e.g. rejoin)
     state = data;
     render();
     updateHUD();
@@ -385,6 +391,7 @@ async function joinGame() {
     if (data.error) { alert(data.error); return; }
     me = { pid: data.pid, name, code: finalCode };
     state = data.state;
+    localPos = { x: 0.5, y: 0.5 };
     document.getElementById("titleScreen").classList.add("hidden");
     document.getElementById("gameScreen").classList.remove("hidden");
     resizeCanvas();
@@ -409,11 +416,30 @@ function resizeCanvas() {
 }
 window.addEventListener("resize", resizeCanvas);
 
-/* ---------------- first-person rendering ---------------- */
+/* ---------------- geometry helpers ---------------- */
+
+/* Compute the room square (centered) and wall/door metrics for the current canvas. */
+function roomGeom() {
+  const W = canvas.clientWidth, H = canvas.clientHeight;
+  const ROOM = Math.floor(Math.min(W, H) * 0.74);
+  const ox = (W - ROOM) / 2, oy = (H - ROOM) / 2;
+  const WT = Math.max(20, Math.round(ROOM * 0.085));   // wall thickness
+  const DW = Math.max(34, Math.round(ROOM * 0.17));    // door opening width
+  const cx = ox + ROOM / 2, cy = oy + ROOM / 2;
+  return { W, H, ROOM, ox, oy, WT, DW, cx, cy };
+}
+
+/* convert room-local [0,1] to screen px */
+function toScreen(g, lx, ly) {
+  return { x: g.ox + lx * g.ROOM, y: g.oy + ly * g.ROOM };
+}
+
+/* ---------------- top-down rendering ---------------- */
 
 function render() {
   if (!state || !me) return;
-  const W = canvas.clientWidth, H = canvas.clientHeight;
+  const g = roomGeom();
+  const W = g.W, H = g.H;
   ctx.clearRect(0, 0, W, H);
 
   const mePlayer = state.players[me.pid];
@@ -421,118 +447,273 @@ function render() {
   const room = state.rooms[mePlayer.room];
   if (!room) return;
 
-  bobT += 0.05;
-  const bob = Math.sin(bobT) * 2;
-
-  // ---- floor (tiled pixel texture) ----
+  // ----- floor: tiled board -----
   const floor = assets.floor;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(g.ox, g.oy, g.ROOM, g.ROOM);
+  ctx.clip();
   if (floor) {
-    const fs = 64;
-    for (let y = -fs; y < H + fs; y += fs) {
-      for (let x = -fs; x < W + fs; x += fs) {
-        ctx.drawImage(floor, x, y + bob * 0.2, fs, fs);
+    const fs = 48;
+    for (let y = g.oy - fs; y < g.oy + g.ROOM + fs; y += fs) {
+      for (let x = g.ox - fs; x < g.ox + g.ROOM + fs; x += fs) {
+        ctx.drawImage(floor, x, y, fs, fs);
       }
     }
   } else {
-    ctx.fillStyle = "#101830"; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = "#101830"; ctx.fillRect(g.ox, g.oy, g.ROOM, g.ROOM);
   }
+  ctx.restore();
 
-  // ---- walls as solid bands (robust: no gap-cutting) ----
-  const wall = assets.wall;
-  const wallW = Math.max(48, Math.min(W, H) * 0.15);
-  const doorSize = wallW * 0.72;
-  const cx = W / 2, cy = H / 2;
+  // room-local object centers (0..1)
+  const objCenters = roomObjectCenters(room);
 
-  function drawTexBand(x, y, w, h) {
-    if (!wall) { ctx.fillStyle = "#1b2742"; ctx.fillRect(x, y, w, h); return; }
-    const ts = 32;
-    for (let ty = 0; ty < h; ty += ts) for (let tx = 0; tx < w; tx += ts) {
-      ctx.drawImage(wall, x + tx, y + ty, Math.min(ts, w - tx), Math.min(ts, h - ty));
+  // ----- plates (drawn on floor) -----
+  if (room.kind === "plate" && assets.plates) {
+    const pc = objCenters.plates; // array of {x,y}
+    if (pc) {
+      const pw = g.ROOM * 0.18, ph = g.ROOM * 0.13;
+      pc.forEach(p => {
+        const s = toScreen(g, p.x, p.y);
+        ctx.drawImage(assets.plates, s.x - pw / 2, s.y - ph / 2, pw, ph);
+      });
     }
   }
-  // top / bottom / left / right wall bands
-  drawTexBand(0, 0, W, wallW);                       // N
-  drawTexBand(0, H - wallW, W, wallW);               // S
-  drawTexBand(0, wallW, wallW, H - 2 * wallW);       // W
-  drawTexBand(W - wallW, wallW, wallW, H - 2 * wallW); // E
 
-  // ---- doors drawn on top of wall bands ----
-  const doors = room.doors;
-  function drawDoor(dir) {
-    let img = assets.door;
-    const target = doors[dir];
-    if (target) {
-      const tRoom = state.rooms[target];
-      if (tRoom && tRoom.kind === "chamber") {
-        const chamber = state.rooms[state.chamberId];
-        if (chamber && chamber.plate_gate && !chamber.plates_satisfied) img = assets.gate;
-        else img = assets.chamber_door;
-      }
-    }
-    if (!img) img = assets.door;
-    if (dir === "N") ctx.drawImage(img, cx - doorSize / 2, 0, doorSize, doorSize);
-    else if (dir === "S") ctx.drawImage(img, cx - doorSize / 2, H - doorSize, doorSize, doorSize);
-    else if (dir === "W") ctx.drawImage(img, 0, cy - doorSize / 2, doorSize, doorSize);
-    else if (dir === "E") ctx.drawImage(img, W - doorSize, cy - doorSize / 2, doorSize, doorSize);
-  }
-  for (const d of ["N", "S", "E", "W"]) if (doors[d]) drawDoor(d);
+  // ----- walls with door gaps -----
+  drawWalls(g, room);
 
-  // ---- room object (centered) ----
-  const objScale = Math.min(W, H) * 0.32;
-  let objImg = null;
-  if (room.kind === "key" && !room.solved) objImg = assets.key;
-  else if (room.kind === "puzzle" && !room.solved) objImg = assets.pedestal;
-  else if (room.kind === "plate") objImg = assets.plates;
-  else if (room.kind === "chamber") objImg = assets.chamber_door;
+  // ----- doors drawn at the gaps -----
+  drawDoors(g, room);
 
-  if (objImg) {
-    const ow = objScale, oh = objScale * (objImg.height / objImg.width);
-    const ox = cx - ow / 2, oy = cy - oh / 2 + bob * 0.4;
-    ctx.save();
-    ctx.globalAlpha = 0.35;
-    const grad = ctx.createRadialGradient(cx, cy, 10, cx, cy, ow * 0.7);
-    grad.addColorStop(0, room.kind === "chamber" ? "rgba(240,212,136,0.5)" : "rgba(90,127,214,0.35)");
-    grad.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.fillStyle = grad;
-    ctx.fillRect(ox - ow * 0.3, oy - oh * 0.3, ow * 1.6, oh * 1.6);
-    ctx.restore();
-    ctx.drawImage(objImg, ox, oy, ow, oh);
-  }
+  // ----- room object (key / pedestal / chamber door) -----
+  drawRoomObject(g, room, objCenters);
 
-  // ---- torches in corners ----
-  if (assets.torch) {
-    const ts = wallW * 0.5;
-    const corners = [[wallW * 0.5, wallW * 0.3], [W - wallW * 0.5 - ts, wallW * 0.3],
-                     [wallW * 0.5, H - wallW * 0.5 - ts], [W - wallW * 0.5 - ts, H - wallW * 0.5 - ts]];
-    corners.forEach((p, i) => {
-      const flick = 0.75 + Math.sin(bobT * 2 + i) * 0.15;
-      ctx.globalAlpha = flick;
-      ctx.drawImage(assets.torch, p[0], p[1], ts, ts);
-      ctx.globalAlpha = 1;
-    });
-  }
+  // ----- torches in corners -----
+  drawTorches(g);
 
-  // ---- vignette ----
-  const vg = ctx.createRadialGradient(cx, cy, Math.min(W, H) * 0.3, cx, cy, Math.max(W, H) * 0.75);
+  // ----- other players in this room -----
+  drawPlayers(g, room, mePlayer);
+
+  // ----- local player character -----
+  drawCharacter(g, localPos, facing, true);
+
+  // ----- interaction highlight -----
+  drawInteraction(g, room, objCenters);
+
+  // ----- vignette -----
+  const vg = ctx.createRadialGradient(g.cx, g.cy, g.ROOM * 0.35, g.cx, g.cy, Math.max(W, H) * 0.75);
   vg.addColorStop(0, "rgba(0,0,0,0)");
-  vg.addColorStop(1, "rgba(0,0,0,0.65)");
+  vg.addColorStop(1, "rgba(0,0,0,0.6)");
   ctx.fillStyle = vg;
   ctx.fillRect(0, 0, W, H);
 
-  // ---- room transition fade ----
-  if (moveAnim) {
-    const k = (performance.now() - moveAnim.t0) / moveAnim.dur;
-    if (k >= 1) moveAnim = null;
-    else {
-      const a = k < 0.5 ? k * 2 : (1 - k) * 2;
-      ctx.fillStyle = "rgba(3,5,12," + (a * 0.92) + ")";
-      ctx.fillRect(0, 0, W, H);
-    }
-  }
-
-  // ---- minimap ----
+  // ----- minimap -----
   drawMinimap(W, H);
 }
+
+function roomObjectCenters(room) {
+  const o = {};
+  if (room.kind === "key") o.key = { x: 0.5, y: 0.5 };
+  else if (room.kind === "puzzle") o.pedestal = { x: 0.5, y: 0.5 };
+  else if (room.kind === "plate") o.plates = [{ x: 0.35, y: 0.5 }, { x: 0.65, y: 0.5 }];
+  else if (room.kind === "chamber") o.chamber_door = { x: 0.5, y: 0.42 };
+  return o;
+}
+
+function drawWalls(g, room) {
+  const wall = assets.wall;
+  const ts = 32;
+  function band(x, y, w, h) {
+    if (!wall) { ctx.fillStyle = "#1b2742"; ctx.fillRect(x, y, w, h); return; }
+    for (let ty = 0; ty < h; ty += ts) for (let tx = 0; tx < w; tx += ts) {
+      ctx.drawImage(wall, x + tx, y + ty, Math.min(ts, w - tx), Math.min(ts, h - tx));
+    }
+  }
+  const { ox, oy, ROOM, WT, DW, cx, cy } = g;
+  // top band with gap for N door
+  if (room.doors.N) {
+    const gx0 = cx - DW / 2, gx1 = cx + DW / 2;
+    band(ox, oy, gx0 - ox, WT);
+    band(gx1, oy, ox + ROOM - gx1, WT);
+  } else {
+    band(ox, oy, ROOM, WT);
+  }
+  // bottom band with gap for S door
+  if (room.doors.S) {
+    const gx0 = cx - DW / 2, gx1 = cx + DW / 2;
+    band(ox, oy + ROOM - WT, gx0 - ox, WT);
+    band(gx1, oy + ROOM - WT, ox + ROOM - gx1, WT);
+  } else {
+    band(ox, oy + ROOM - WT, ROOM, WT);
+  }
+  // left band with gap for W door
+  if (room.doors.W) {
+    const gy0 = cy - DW / 2, gy1 = cy + DW / 2;
+    band(ox, gy0, WT, gy1 - gy0 - WT);
+    band(ox, gy1, WT, oy + ROOM - gy1);
+  } else {
+    band(ox, oy, WT, ROOM);
+  }
+  // right band with gap for E door
+  if (room.doors.E) {
+    const gy0 = cy - DW / 2, gy1 = cy + DW / 2;
+    band(ox + ROOM - WT, gy0, WT, gy1 - gy0 - WT);
+    band(ox + ROOM - WT, gy1, WT, oy + ROOM - gy1);
+  } else {
+    band(ox + ROOM - WT, oy, WT, ROOM);
+  }
+}
+
+function drawDoors(g, room) {
+  const { ox, oy, ROOM, WT, DW, cx, cy } = g;
+  function place(img, sx, sy, sw, sh) {
+    if (!img) return;
+    ctx.drawImage(img, sx, sy, sw, sh);
+  }
+  for (const d of ["N", "S", "E", "W"]) {
+    if (!room.doors[d]) continue;
+    const target = room.doors[d];
+    const tRoom = state.rooms[target];
+    let img = assets.door;
+    if (tRoom && tRoom.kind === "chamber") {
+      const chamber = state.rooms[state.chamberId];
+      if (chamber && chamber.plate_gate && !chamber.plates_satisfied) img = assets.chamber_door; // sealed look
+      else img = assets.chamber_door;
+    }
+    const dw = DW, dh = WT * 1.4;
+    if (d === "N") place(img, cx - dw / 2, oy - dh * 0.2, dw, dh);
+    else if (d === "S") place(img, cx - dw / 2, oy + ROOM - WT + dh * 0.2 - dh * 0.4, dw, dh);
+    else if (d === "W") place(img, ox - dh * 0.2, cy - dw / 2, dh, dw);
+    else if (d === "E") place(img, ox + ROOM - WT + dh * 0.2 - dh * 0.4, cy - dw / 2, dh, dw);
+  }
+}
+
+function drawRoomObject(g, room, objCenters) {
+  let img = null, center = null;
+  if (room.kind === "key" && !room.solved) { img = assets.key; center = objCenters.key; }
+  else if (room.kind === "puzzle" && !room.solved) { img = assets.pedestal; center = objCenters.pedestal; }
+  else if (room.kind === "chamber") { img = assets.chamber_door; center = objCenters.chamber_door; }
+  if (!img || !center) return;
+  const ow = g.ROOM * 0.16, oh = ow * (img.height / img.width);
+  const s = toScreen(g, center.x, center.y);
+  // glow
+  ctx.save();
+  ctx.globalAlpha = 0.35;
+  const grad = ctx.createRadialGradient(s.x, s.y, 8, s.x, s.y, ow * 0.9);
+  const glowColor = room.kind === "chamber" ? "rgba(240,212,136,0.5)" : (room.kind === "puzzle" ? "rgba(150,110,224,0.4)" : "rgba(240,212,136,0.4)");
+  grad.addColorStop(0, glowColor);
+  grad.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.fillStyle = grad;
+  ctx.fillRect(s.x - ow, s.y - oh, ow * 2, oh * 2);
+  ctx.restore();
+  ctx.drawImage(img, s.x - ow / 2, s.y - oh / 2, ow, oh);
+}
+
+function drawTorches(g) {
+  if (!assets.torch) return;
+  const ts = g.ROOM * 0.08;
+  const corners = [
+    { x: g.ox + g.WT * 0.6, y: g.oy + g.WT * 0.6 },
+    { x: g.ox + g.ROOM - g.WT * 0.6 - ts, y: g.oy + g.WT * 0.6 },
+    { x: g.ox + g.WT * 0.6, y: g.oy + g.ROOM - g.WT * 0.6 - ts },
+    { x: g.ox + g.ROOM - g.WT * 0.6 - ts, y: g.oy + g.ROOM - g.WT * 0.6 - ts },
+  ];
+  const flick = 0.75 + Math.sin(walkPhase * 2) * 0.15;
+  corners.forEach((p, i) => {
+    ctx.globalAlpha = flick;
+    ctx.drawImage(assets.torch, p.x, p.y, ts, ts);
+  });
+  ctx.globalAlpha = 1;
+}
+
+function drawCharacter(g, pos, dir, isLocal) {
+  if (!assets.character) return;
+  const size = g.ROOM * 0.1;
+  const s = toScreen(g, pos.x, pos.y);
+  // shadow
+  ctx.save();
+  ctx.globalAlpha = 0.35;
+  ctx.fillStyle = "#000";
+  ctx.beginPath();
+  ctx.ellipse(s.x, s.y + size * 0.45, size * 0.5, size * 0.2, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+  // bob while walking
+  const bob = isLocal && moving ? Math.abs(Math.sin(walkPhase * 2)) * size * 0.12 : 0;
+  ctx.save();
+  // facing: flip horizontally for W, draw a small front marker for N/S/E
+  const flip = (dir === "W");
+  if (flip) { ctx.translate(s.x, s.y - bob); ctx.scale(-1, 1); ctx.translate(-s.x, -(s.y - bob)); }
+  ctx.drawImage(assets.character, s.x - size / 2, s.y - size / 2 - bob, size, size);
+  ctx.restore();
+  // front indicator (direction the character faces)
+  ctx.save();
+  ctx.fillStyle = isLocal ? "rgba(240,212,136,0.9)" : "rgba(255,255,255,0.7)";
+  const r = size * 0.12;
+  let fx = s.x, fy = s.y - bob;
+  if (dir === "N") fy -= size * 0.5;
+  else if (dir === "S") fy += size * 0.5;
+  else if (dir === "E") fx += size * 0.5;
+  else if (dir === "W") fx -= size * 0.5;
+  ctx.beginPath(); ctx.arc(fx, fy, r, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+
+function drawPlayers(g, room, mePlayer) {
+  for (const pid in state.players) {
+    if (pid == me.pid) continue;
+    const p = state.players[pid];
+    if (!p.alive || p.room !== room.id) continue;
+    // spread other players around center
+    const idx = (parseInt(pid) || 0) % 4;
+    const offsets = [{x:0.32,y:0.6},{x:0.68,y:0.6},{x:0.32,y:0.4},{x:0.68,y:0.4}];
+    const pos = offsets[idx];
+    drawCharacter(g, pos, "S", false);
+    // name tag
+    const s = toScreen(g, pos.x, pos.y);
+    ctx.save();
+    ctx.font = "bold 11px Segoe UI, Arial";
+    ctx.textAlign = "center";
+    ctx.fillStyle = "rgba(0,0,0,0.6)";
+    ctx.fillText(p.name, s.x + 1, s.y - g.ROOM * 0.07 + 1);
+    ctx.fillStyle = PLAYER_COLORS[(parseInt(pid) || 0) % PLAYER_COLORS.length];
+    ctx.fillText(p.name, s.x, s.y - g.ROOM * 0.07);
+    ctx.restore();
+  }
+}
+
+function drawInteraction(g, room, objCenters) {
+  // highlight the object the local player is near
+  let near = null, label = null;
+  const px = localPos.x, py = localPos.y;
+  const radius = 0.16;
+  if (room.kind === "key" && !room.solved && objCenters.key) {
+    if (dist(px, py, objCenters.key.x, objCenters.key.y) < radius) { near = objCenters.key; label = "Take the key"; }
+  } else if (room.kind === "puzzle" && !room.solved && objCenters.pedestal) {
+    if (dist(px, py, objCenters.pedestal.x, objCenters.pedestal.y) < radius) { near = objCenters.pedestal; label = "Examine the rune lock"; }
+  } else if (room.kind === "chamber" && objCenters.chamber_door) {
+    if (dist(px, py, objCenters.chamber_door.x, objCenters.chamber_door.y) < radius) {
+      const chamber = state.rooms[state.chamberId];
+      label = (chamber && chamber.plate_gate && !chamber.plates_satisfied) ? "Gate is sealed" : "Enter the chamber";
+      near = objCenters.chamber_door;
+    }
+  }
+  if (near) {
+    const s = toScreen(g, near.x, near.y);
+    ctx.save();
+    ctx.strokeStyle = "rgba(240,212,136,0.8)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, g.ROOM * 0.09, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+  // store for prompt
+  interactionLabel = label;
+}
+let interactionLabel = null;
+function dist(x1, y1, x2, y2) { return Math.hypot(x1 - x2, y1 - y2); }
 
 /* ---------------- minimap ---------------- */
 
@@ -595,7 +776,7 @@ function drawMinimap(W, H) {
     const room = rooms[p.room]; if (!room) continue;
     const px = mx + (room.x - minX) * cell + cell / 2;
     const py = my + (room.y - minY) * cell + cell / 2;
-    const color = PLAYER_COLORS[pid % PLAYER_COLORS.length];
+    const color = PLAYER_COLORS[(parseInt(pid) || 0) % PLAYER_COLORS.length];
     ctx.fillStyle = color; ctx.shadowColor = color; ctx.shadowBlur = 6;
     ctx.beginPath(); ctx.arc(px, py, cell * 0.45, 0, Math.PI * 2); ctx.fill();
     ctx.shadowBlur = 0;
@@ -603,59 +784,149 @@ function drawMinimap(W, H) {
   ctx.restore();
 }
 
-/* ---------------- input: movement ---------------- */
+/* ---------------- input: real-time movement ---------------- */
 
 const keyMap = {
   ArrowUp: "N", ArrowDown: "S", ArrowLeft: "W", ArrowRight: "E",
   KeyW: "N", KeyS: "S", KeyA: "W", KeyD: "E",
 };
+const keysDown = {};
 window.addEventListener("keydown", e => {
   if (!state || !me) return;
-  if (e.code in keyMap) { e.preventDefault(); tryMove(keyMap[e.code]); }
+  if (e.code in keyMap) { e.preventDefault(); keysDown[e.code] = true; facing = keyMap[e.code]; }
   else if (e.code === "KeyE") { e.preventDefault(); interact(); }
 });
+window.addEventListener("keyup", e => { if (e.code in keyMap) keysDown[e.code] = false; });
 
-async function tryMove(dir) {
-  if (!state || !me || moveAnim) return;
-  if (pendingChoice) return; // wait for choice
+function movementVector() {
+  let dx = 0, dy = 0;
+  if (keysDown["ArrowUp"] || keysDown["KeyW"]) dy -= 1;
+  if (keysDown["ArrowDown"] || keysDown["KeyS"]) dy += 1;
+  if (keysDown["ArrowLeft"] || keysDown["KeyA"]) dx -= 1;
+  if (keysDown["ArrowRight"] || keysDown["KeyD"]) dx += 1;
+  if (dx === 0 && dy === 0) return null;
+  const len = Math.hypot(dx, dy);
+  return { x: dx / len, y: dy / len };
+}
+
+function updateMovement(dt) {
+  if (!state || !me || moving || pendingChoice) return;
   const mePlayer = state.players[me.pid];
   if (!mePlayer) return;
   const room = state.rooms[mePlayer.room];
-  if (!room || !room.doors[dir]) { sfx("deny"); play("blocked", 0.6); return; }
+  if (!room) return;
+  const g = roomGeom();
+  const mv = movementVector();
+  if (!mv) return;
 
+  const SPEED = 1.0 / dt; // normalized room-widths per second baseline
+  const step = 0.55 * dt;  // move ~0.55 room-width per second
+  let nx = localPos.x + mv.x * step;
+  let ny = localPos.y + mv.y * step;
+
+  // wall bounds with door gaps
+  const margin = g.WT / g.ROOM;
+  const dw = g.DW / g.ROOM;
+  const doorX0 = 0.5 - dw / 2, doorX1 = 0.5 + dw / 2;
+  const doorY0 = 0.5 - dw / 2, doorY1 = 0.5 + dw / 2;
+
+  // N/S bounds (top/bottom walls)
+  if (ny < margin) {
+    if (room.doors.N && nx > doorX0 && nx < doorX1) { ny = Math.max(ny, 0); }
+    else ny = margin;
+  }
+  if (ny > 1 - margin) {
+    if (room.doors.S && nx > doorX0 && nx < doorX1) { ny = Math.min(ny, 1); }
+    else ny = 1 - margin;
+  }
+  // E/W bounds (left/right walls)
+  if (nx < margin) {
+    if (room.doors.W && ny > doorY0 && ny < doorY1) { nx = Math.max(nx, 0); }
+    else nx = margin;
+  }
+  if (nx > 1 - margin) {
+    if (room.doors.E && ny > doorY0 && ny < doorY1) { nx = Math.min(nx, 1); }
+    else nx = 1 - margin;
+  }
+
+  localPos.x = nx; localPos.y = ny;
+
+  // step sfx occasionally
+  walkPhase += dt * 9;
+  if (Math.random() < dt * 6) sfx("step");
+
+  // door transition triggers
+  tryDoorTransition(room, g, mv);
+}
+
+function tryDoorTransition(room, g, mv) {
+  const margin = g.WT / g.ROOM;
+  const dw = g.DW / g.ROOM;
+  const doorX0 = 0.5 - dw / 2, doorX1 = 0.5 + dw / 2;
+  const doorY0 = 0.5 - dw / 2, doorY1 = 0.5 + dw / 2;
+  let dir = null;
+  // moving into the top edge within N door span
+  if (room.doors.N && localPos.y <= 0.001 && mv.y < 0 && localPos.x > doorX0 && localPos.x < doorX1) dir = "N";
+  else if (room.doors.S && localPos.y >= 0.999 && mv.y > 0 && localPos.x > doorX0 && localPos.x < doorX1) dir = "S";
+  else if (room.doors.W && localPos.x <= 0.001 && mv.x < 0 && localPos.y > doorY0 && localPos.y < doorY1) dir = "W";
+  else if (room.doors.E && localPos.x >= 0.999 && mv.x > 0 && localPos.y > doorY0 && localPos.y < doorY1) dir = "E";
+  if (dir) doMove(dir);
+}
+
+async function doMove(dir) {
+  if (moving || pendingChoice) return;
+  moving = true;
+  const mePlayer = state.players[me.pid];
+  const room = state.rooms[mePlayer.room];
   const target = room.doors[dir];
-  // already placed -> check chamber entry
+
+  // placed room -> normal move
   if (state.rooms[target]) {
     const nr = state.rooms[target];
     if (nr.kind === "chamber") {
       const chamber = state.rooms[state.chamberId];
-      if (chamber && chamber.plate_gate && !chamber.plates_satisfied) { sfx("deny"); play("blocked", 0.6); return; }
-      if (!mePlayer.has_key) { sfx("deny"); play("blocked", 0.6); return; }
+      if (chamber && chamber.plate_gate && !chamber.plates_satisfied) { sfx("deny"); play("blocked", 0.6); moving = false; return; }
+      if (!mePlayer.has_key) { sfx("deny"); play("blocked", 0.6); moving = false; return; }
     }
-    sfx("step");
-    moveAnim = { t0: performance.now(), dur: 260 };
-    setTimeout(() => sfx("door"), 130);
+    sfx("door");
     const data = await api("/action", { code: me.code, pid: me.pid, action: { kind: "move", dir } });
     if (data.ok && data.state) {
       state = data.state;
+      localPos = entryPosition(dir);
       if (nr.kind === "chamber") { play("chamber"); sfx("chime"); }
       render(); updateHUD();
     }
+    moving = false;
     return;
   }
 
   // unexplored -> request choices
-  sfx("step");
+  sfx("door");
   const data = await api("/action", { code: me.code, pid: me.pid, action: { kind: "move", dir } });
   if (data.ok && data.result && data.result.needs_choice) {
     pendingChoice = { cell: data.result.cell, choices: data.result.choices };
     showChoiceModal(pendingChoice);
+    moving = false;
   } else if (data.ok && data.state) {
-    state = data.state; render(); updateHUD();
+    state = data.state;
+    localPos = entryPosition(dir);
+    render(); updateHUD();
+    moving = false;
+  } else {
+    moving = false;
   }
 }
 
-/* ---------------- room choice modal ---------------- */
+/* place the local player at the appropriate edge after entering from `dir` */
+function entryPosition(dir) {
+  if (dir === "N") return { x: 0.5, y: 0.82 };
+  if (dir === "S") return { x: 0.5, y: 0.18 };
+  if (dir === "W") return { x: 0.82, y: 0.5 };
+  if (dir === "E") return { x: 0.18, y: 0.5 };
+  return { x: 0.5, y: 0.5 };
+}
+
+/* ---------------- room choice modal (drafting) ---------------- */
 
 function showChoiceModal(choice) {
   const grid = document.getElementById("choiceGrid");
@@ -683,9 +954,10 @@ async function chooseRoom(index) {
   const data = await api("/action", { code: me.code, pid: me.pid, action: { kind: "choose_room", cell, index } });
   if (data.ok && data.state) {
     state = data.state;
-    moveAnim = { t0: performance.now(), dur: 260 };
+    localPos = { x: 0.5, y: 0.5 };
     if (data.result && data.result.chosen === "chamber") { play("chamber"); sfx("chime"); }
     pendingChoice = null;
+    moving = false;
     render(); updateHUD();
   }
 }
@@ -702,6 +974,10 @@ function interact() {
   if (!room) return;
   if (room.kind === "key" && !room.solved) doAction({ kind: "pick_key" }, "key");
   else if (room.puzzle && room.puzzle.type === "rune" && !room.solved) openRuneModal();
+  else if (room.kind === "chamber") {
+    // entering the chamber is handled by walking through its door; nothing to do here
+    sfx("deny");
+  }
   else sfx("deny");
 }
 async function doAction(action, audioName) {
@@ -770,7 +1046,7 @@ function updateHUD() {
     if (!pl.alive) continue;
     const row = document.createElement("div");
     row.className = "pRow" + (pid == me.pid ? " me" : "");
-    const color = PLAYER_COLORS[pid % PLAYER_COLORS.length];
+    const color = PLAYER_COLORS[(parseInt(pid) || 0) % PLAYER_COLORS.length];
     row.innerHTML = `<span class="dot" style="background:${color};color:${color}"></span><span>${pl.name}</span>`;
     roster.appendChild(row);
   }
@@ -779,17 +1055,13 @@ function updatePrompt() {
   const room = currentRoom();
   const el = document.getElementById("prompt");
   const txt = document.getElementById("promptTxt");
-  if (!room) { el.classList.remove("show"); return; }
-  let label = null;
-  if (room.kind === "key" && !room.solved) label = "Take the key";
-  else if (room.puzzle && room.puzzle.type === "rune" && !room.solved) label = "Examine the rune lock";
-  else if (room.kind === "chamber") {
-    const chamber = state.rooms[state.chamberId];
-    if (chamber && chamber.plate_gate && !chamber.plates_satisfied) label = "Gate is sealed";
-    else label = "Enter the chamber";
-  } else if (room.kind === "plate") {
-    const chamber = state.rooms[state.chamberId];
-    label = (chamber && chamber.plates_satisfied) ? "Gate is open" : "Stand on the plates";
+  if (!room) { el.classList.remove("show"); interactionLabel = null; return; }
+  let label = interactionLabel;
+  if (!label) {
+    if (room.kind === "plate") {
+      const chamber = state.rooms[state.chamberId];
+      label = (chamber && chamber.plates_satisfied) ? "Gate is open" : "Stand on the plates";
+    }
   }
   if (label) { txt.textContent = label; el.classList.add("show"); }
   else el.classList.remove("show");
@@ -810,14 +1082,20 @@ function showWin() {
 
 /* ---------------- animation loop ---------------- */
 
-function loop() {
-  if (state) render();
+function loop(ts) {
+  if (!lastTs) lastTs = ts;
+  const dt = Math.min(0.05, (ts - lastTs) / 1000);
+  lastTs = ts;
+  if (state) {
+    updateMovement(dt);
+    render();
+  }
   requestAnimationFrame(loop);
 }
 
 (async function boot() {
   await loadAll();
-  loop();
+  requestAnimationFrame(loop);
 })();
 </script>
 </body>

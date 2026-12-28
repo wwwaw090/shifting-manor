@@ -2,8 +2,9 @@
 
 A **co-op multiplayer puzzle roguelite** inspired by *Blue Prince*. The manor
 is built dynamically: every door you open offers **three room choices**, and
-you decide what takes shape beyond it. Explore in **first-person**, collect
-keys, solve the rune lock, hold pressure plates together, and reach the
+you decide what takes shape beyond it. Explore in a **top-down third-person
+board-game view**, watching your explorer move in real time, collect keys,
+solve the rune lock, hold pressure plates together, and reach the
 **Prince's Chamber** together.
 
 Built with a zero-dependency Python WSGI server and an HTML5 Canvas client.
@@ -11,21 +12,21 @@ No build step, no npm, no frameworks — just Python + static files.
 
 ## Features
 
-- **First-person POV** movement (arrow keys / WASD) through a grid of rooms
+- **Top-down third-person view** — see your explorer character move in real time (arrow keys / WASD), with wall/door collision, in a cohesive board-game style
 - **Drafting mechanic** — each unexplored door offers 3 room blueprints to choose from (the Blue Prince way)
-- **Co-op multiplayer** — share a room code, play with friends (or bot companions)
+- **Co-op multiplayer** — share a room code, play with friends (or bot companions); other players appear as character sprites in the same room
 - **Roguelite** — the manor grows and shifts as you choose, never the same twice
 - **Puzzles** — rune lock (set 3 symbols), pressure plates (need 2 players)
 - **Guidance** — minimap shows explored rooms, players, and the chamber
-- **Pixel-art assets** — floor, walls, doors, sprites, UI textures (PNG)
+- **Pixel-art assets** — floor, walls, doors, character sprites, UI textures (PNG), all in a unified board-game style
 - **Audio** — narrated events + synthesized sound effects (WebAudio)
 - **Zero dependencies** — Python standard library only
 
 ## How to play
 
-1. Arrow keys / `WASD` — move through doors
-2. When a door leads to unexplored space, **choose one of three rooms** to place
-3. `E` — interact (take key, examine rune lock, enter chamber)
+1. Arrow keys / `WASD` — move your explorer around the room in real time
+2. Walk into a door to move through it; unexplored doors pause and offer **three room choices** to place
+3. `E` — interact when near an object (take key, examine rune lock)
 4. Each player needs a **key** to enter the chamber; the gate needs **2 players
    on the plates** (or the rune lock solved)
 5. Explore, choose wisely, and reach the **Prince's Chamber** together to win
@@ -48,7 +49,7 @@ manor is always winnable.
 ```
 mansion/
 ├── server.py          # WSGI server + game logic (stdlib only)
-├── index.html         # First-person client (canvas + audio)
+├── index.html         # Top-down third-person client (canvas + audio)
 ├── assets/           # Pixel-art PNG sprites & textures
 └── audio/            # Narration MP3s
 ```

@@ -657,7 +657,9 @@ def application(environ, start_response):
             return json_response(start_response, 400, {"error": "bad json"})
         code = (payload.get("code") or "").strip().upper()
         pid = payload.get("pid")
-        action = payload.get("action") or {}
+        action = payload.get("action")
+        if not isinstance(action, dict):
+            return json_response(start_response, 400, {"error": "invalid action"})
         if not re.fullmatch(r"[A-Z2-9]{4}", code):
             return json_response(start_response, 400, {"error": "invalid room code"})
         game = get_game(code)
