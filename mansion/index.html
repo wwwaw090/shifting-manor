@@ -1,0 +1,937 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Shifting Manor</title>
+<style>
+  :root {
+    --gold: #d9b45c;
+    --gold2: #f0d488;
+    --blue: #5a7fd6;
+    --text: #dfe6f5;
+    --muted: #8a96b3;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    background: #05070f; color: var(--text); overflow: hidden;
+    font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+    user-select: none; -webkit-user-select: none;
+    -webkit-user-drag: none;
+  }
+  #wrap { position: relative; width: 100vw; height: 100vh; }
+  canvas { display: block; }
+
+  /* ---------- Title screen ---------- */
+  #titleScreen {
+    position: absolute; inset: 0; z-index: 50;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background:
+      radial-gradient(ellipse at 50% 35%, rgba(90,127,214,0.28), transparent 60%),
+      url("title_bg.jpg") center/cover no-repeat,
+      #05070f;
+  }
+  #titleScreen h1 {
+    font-size: clamp(32px, 6vw, 60px); font-weight: 800; letter-spacing: 0.14em;
+    color: var(--gold2); text-align: center;
+    text-shadow: 0 2px 24px rgba(0,0,0,0.85), 0 0 44px rgba(217,180,92,0.4);
+  }
+  #titleScreen .tag {
+    margin-top: 8px; color: var(--muted); font-size: clamp(12px, 1.5vw, 16px);
+    letter-spacing: 0.1em; text-align: center;
+  }
+  .title-form {
+    margin-top: 30px; display: flex; gap: 12px; flex-wrap: wrap; justify-content: center;
+    background: rgba(5,7,15,0.72); padding: 20px 24px; border-radius: 12px;
+    border: 2px solid rgba(217,180,92,0.35);
+    box-shadow: 0 0 0 2px rgba(217,180,92,0.1), 0 12px 40px rgba(0,0,0,0.6);
+  }
+  .title-form label { display: flex; flex-direction: column; gap: 6px; font-size: 11px; color: var(--muted); letter-spacing: 0.08em; text-transform: uppercase; }
+  input[type=text] {
+    background: #0c1124; border: 2px solid #26314f; color: var(--text);
+    border-radius: 8px; padding: 11px 13px; font-size: 15px; outline: none; width: 170px;
+    font-family: inherit;
+  }
+  input[type=text]:focus { border-color: var(--gold); }
+  .btn {
+    background: linear-gradient(180deg, var(--gold2), var(--gold)); color: #1a1406;
+    border: none; border-radius: 8px; padding: 12px 24px; font-size: 15px; font-weight: 800;
+    letter-spacing: 0.06em; cursor: pointer; transition: transform 0.08s ease, box-shadow 0.2s ease;
+    font-family: inherit;
+  }
+  .btn:hover { transform: translateY(-1px); box-shadow: 0 8px 24px rgba(217,180,92,0.4); }
+  .title-controls {
+    margin-top: 24px; display: flex; gap: 18px; flex-wrap: wrap; justify-content: center;
+    font-size: 12px; color: var(--muted);
+  }
+  .title-controls b { color: var(--gold2); display: inline-block; min-width: 64px; }
+  .hidden { display: none !important; }
+
+  /* ---------- In-game HUD ---------- */
+  #gameScreen { position: absolute; inset: 0; }
+  #gameCanvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; }
+
+  /* compass + day bar (top) */
+  #topHud {
+    position: absolute; top: 0; left: 0; right: 0; z-index: 10;
+    display: flex; align-items: flex-start; justify-content: space-between;
+    padding: 14px 18px; pointer-events: none;
+  }
+  #dayBar { display: flex; gap: 6px; align-items: center; }
+  .dayPip { width: 14px; height: 14px; border-radius: 50%; background: #1a2238; border: 2px solid #2c3a5e; }
+  .dayPip.on { background: var(--gold); border-color: var(--gold2); box-shadow: 0 0 10px rgba(217,180,92,0.6); }
+  #dayLabel { font-size: 12px; color: var(--muted); margin-left: 8px; letter-spacing: 0.08em; }
+
+  #compass {
+    position: relative; width: 92px; height: 92px;
+    background: rgba(5,7,15,0.55); border: 2px solid rgba(217,180,92,0.4); border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.5);
+  }
+  #compassArrow { transition: transform 0.35s cubic-bezier(.4,1.6,.5,1); filter: drop-shadow(0 0 6px rgba(240,212,136,0.7)); }
+  #compassLabel { position: absolute; bottom: -20px; font-size: 9px; color: var(--gold2); letter-spacing: 0.14em; }
+
+  #topRight { display: flex; gap: 10px; align-items: center; }
+  #keyCount {
+    display: flex; align-items: center; gap: 6px; background: rgba(5,7,15,0.55);
+    border: 2px solid rgba(217,180,92,0.35); border-radius: 8px; padding: 6px 10px;
+    font-weight: 800; color: var(--gold2); font-size: 14px;
+  }
+  #keyCount img { width: 18px; height: 18px; image-rendering: pixelated; }
+  #connDot { width: 12px; height: 12px; border-radius: 50%; background: #6fbf73; box-shadow: 0 0 8px #6fbf73; }
+  #connDot.off { background: #e06c5c; box-shadow: 0 0 8px #e06c5c; }
+
+  /* interaction prompt (bottom center) */
+  #prompt {
+    position: absolute; bottom: 60px; left: 50%; transform: translateX(-50%); z-index: 10;
+    display: flex; align-items: center; gap: 10px;
+    background: rgba(5,7,15,0.7); border: 2px solid rgba(217,180,92,0.5); border-radius: 10px;
+    padding: 10px 18px; pointer-events: none; opacity: 0; transition: opacity 0.2s ease;
+  }
+  #prompt.show { opacity: 1; }
+  #prompt .key {
+    width: 26px; height: 26px; border-radius: 6px; background: var(--gold); color: #1a1406;
+    display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 15px;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.5);
+  }
+  #prompt .txt { font-size: 14px; color: var(--text); letter-spacing: 0.04em; }
+
+  /* control hint (bottom left) */
+  #controls {
+    position: absolute; bottom: 14px; left: 16px; z-index: 10; pointer-events: none;
+    display: flex; gap: 14px; font-size: 11px; color: var(--muted); letter-spacing: 0.06em;
+  }
+  #controls b { color: var(--text); }
+
+  /* player roster (bottom right) */
+  #roster {
+    position: absolute; bottom: 14px; right: 16px; z-index: 10; pointer-events: none;
+    display: flex; flex-direction: column; gap: 5px; align-items: flex-end;
+  }
+  .pRow { display: flex; align-items: center; gap: 7px; background: rgba(5,7,15,0.55);
+    border: 1px solid #222c46; border-radius: 20px; padding: 4px 10px 4px 6px; font-size: 12px; }
+  .pRow .dot { width: 9px; height: 9px; border-radius: 50%; box-shadow: 0 0 6px currentColor; }
+  .pRow.me { border-color: var(--gold); }
+
+  /* ---------- Rune modal ---------- */
+  #modal {
+    position: absolute; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center;
+    background: rgba(3,5,12,0.85); backdrop-filter: blur(3px);
+  }
+  .modal-card {
+    background: #0a0f1f; border: 3px solid rgba(217,180,92,0.5); border-radius: 14px;
+    padding: 30px 36px; text-align: center;
+    box-shadow: 0 20px 60px rgba(0,0,0,0.7), 0 0 0 2px rgba(217,180,92,0.12);
+  }
+  .modal-card h2 { color: var(--gold2); letter-spacing: 0.12em; margin-bottom: 4px; font-size: 20px; }
+  .modal-card .sub { color: var(--muted); font-size: 12px; margin-bottom: 20px; letter-spacing: 0.04em; }
+  .rune-row { display: flex; gap: 20px; justify-content: center; margin-bottom: 18px; }
+  .rune-slot { display: flex; flex-direction: column; align-items: center; gap: 9px; }
+  .rune-symbol {
+    width: 78px; height: 78px; border-radius: 10px; display: flex; align-items: center; justify-content: center;
+    font-size: 40px; background: #0c1124; border: 3px solid #3a4a75; color: var(--gold2);
+    cursor: pointer; transition: border-color 0.15s, transform 0.1s;
+    image-rendering: pixelated;
+  }
+  .rune-symbol:hover { border-color: var(--gold); transform: translateY(-2px); }
+  .rune-result { min-height: 22px; font-size: 14px; margin-bottom: 14px; letter-spacing: 0.05em; }
+  .rune-result.bad { color: #e06c5c; }
+  .rune-result.ok { color: #6fbf73; }
+  .modal-btns { display: flex; gap: 10px; justify-content: center; }
+  .btn.ghost { background: transparent; color: var(--text); border: 2px solid #3a4a75; }
+  .btn.ghost:hover { border-color: var(--blue); box-shadow: none; }
+
+  @media (max-width: 640px) {
+    #compass { width: 64px; height: 64px; }
+    #controls { display: none; }
+  }
+</style>
+</head>
+<body>
+<div id="wrap">
+
+  <!-- TITLE -->
+  <div id="titleScreen">
+    <h1>THE SHIFTING MANOR</h1>
+    <div class="tag">A co-op puzzle roguelite · every dawn, the corridors rearrange</div>
+    <div class="title-form">
+      <label>Your name
+        <input type="text" id="nameInput" maxlength="20" placeholder="Wanderer">
+      </label>
+      <label>Room code <span style="opacity:.55">(blank = new)</span>
+        <input type="text" id="codeInput" maxlength="4" placeholder="K7Q2" style="text-transform:uppercase">
+      </label>
+      <button class="btn" id="joinBtn">ENTER THE MANOR</button>
+    </div>
+    <div class="title-controls">
+      <span><b>◀ ▶ ▲ ▼</b> move</span>
+      <span><b>E</b> interact</span>
+      <span><b>Compass</b> → chamber</span>
+    </div>
+  </div>
+
+  <!-- GAME -->
+  <div id="gameScreen" class="hidden">
+    <canvas id="gameCanvas"></canvas>
+
+    <div id="topHud">
+      <div id="dayBar">
+        <div class="dayPip on" id="pip1"></div>
+        <div class="dayPip" id="pip2"></div>
+        <div class="dayPip" id="pip3"></div>
+        <span id="dayLabel">Day 1</span>
+      </div>
+      <div style="display:flex; flex-direction:column; align-items:center; gap:2px;">
+        <div id="compass">
+          <svg id="compassArrow" width="46" height="46" viewBox="0 0 46 46">
+            <path d="M23 4 L29 26 L23 20 L17 26 Z" fill="#f0d488" stroke="#d9b45c" stroke-width="1.5"/>
+            <circle cx="23" cy="23" r="2.5" fill="#d9b45c"/>
+          </svg>
+        </div>
+        <div id="compassLabel">CHAMBER</div>
+      </div>
+      <div id="topRight">
+        <div id="keyCount"><img id="keyIcon" alt=""> <span id="keyNum">0</span></div>
+        <div id="connDot"></div>
+      </div>
+    </div>
+
+    <div id="prompt">
+      <div class="key">E</div>
+      <div class="txt" id="promptTxt">Interact</div>
+    </div>
+
+    <div id="controls">
+      <span><b>◀ ▶ ▲ ▼ / WASD</b> move</span>
+      <span><b>E</b> interact</span>
+    </div>
+
+    <div id="roster"></div>
+  </div>
+
+  <!-- RUNE MODAL -->
+  <div id="modal" class="hidden">
+    <div class="modal-card">
+      <h2>RUNE LOCK</h2>
+      <div class="sub">Set the three runes to match the manor's sigil</div>
+      <div class="rune-row" id="runeRow"></div>
+      <div class="rune-result" id="runeResult"></div>
+      <div class="modal-btns">
+        <button class="btn" id="runeSubmit">ATTEMPT</button>
+        <button class="btn ghost" id="runeClose">Leave</button>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+"use strict";
+
+/* ============================================================
+   The Shifting Manor — first-person client
+   ============================================================ */
+
+const SYMBOLS = [" Moon", " Sun", " Star", " Crown"];
+const PLAYER_COLORS = ["#f0d488", "#5a9fd6", "#d68fa0", "#9fd6a0", "#d6c05a", "#c08fd6", "#8fd6d6"];
+
+let canvas, ctx;
+let state = null, me = null, lastState = null;
+let logSeen = null;
+let assets = {};        // loaded images
+let audio = {};         // loaded audio elements
+let audioCtx = null;    // for synthesized SFX
+let runeGuess = [0, 0, 0];
+let moveAnim = null;    // { t0, dur, dir } for room transition
+let bobT = 0;
+let promptTimer = null;
+
+/* ---------------- asset & audio loading ---------------- */
+
+function loadImage(src) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
+function loadAudio(src) {
+  return new Promise((resolve) => {
+    const a = new Audio(src);
+    a.preload = "auto";
+    a.load();
+    resolve(a);
+  });
+}
+
+async function loadAll() {
+  const imgs = ["floor", "wall", "door", "gate", "key", "pedestal", "plates", "chamber_door", "torch", "ui_panel"];
+  for (const n of imgs) assets[n] = await loadImage("assets/" + n + ".png");
+  const auds = ["intro", "join", "key", "wrong", "solved", "gate", "chamber", "day", "win", "blocked"];
+  for (const n of auds) audio[n] = await loadAudio("audio/" + n + ".mp3");
+}
+
+function play(name, volume = 1) {
+  const a = audio[name];
+  if (!a) return;
+  try { a.currentTime = 0; a.volume = volume; const p = a.play(); if (p && p.catch) p.catch(() => {}); } catch (e) {}
+}
+
+/* synthesized SFX via WebAudio (footsteps, door, chime) */
+function sfx(type) {
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    const t = audioCtx.currentTime;
+    if (type === "step") {
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+      o.type = "square"; o.frequency.setValueAtTime(120, t); o.frequency.exponentialRampToValueAtTime(50, t + 0.08);
+      g.gain.setValueAtTime(0.05, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
+      o.connect(g); g.connect(audioCtx.destination); o.start(t); o.stop(t + 0.1);
+    } else if (type === "door") {
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+      o.type = "triangle"; o.frequency.setValueAtTime(180, t); o.frequency.exponentialRampToValueAtTime(90, t + 0.2);
+      g.gain.setValueAtTime(0.08, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+      o.connect(g); g.connect(audioCtx.destination); o.start(t); o.stop(t + 0.24);
+    } else if (type === "chime") {
+      [523, 659, 784].forEach((f, i) => {
+        const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+        o.type = "sine"; o.frequency.value = f;
+        const ts = t + i * 0.07;
+        g.gain.setValueAtTime(0.001, ts); g.gain.exponentialRampToValueAtTime(0.07, ts + 0.02); g.gain.exponentialRampToValueAtTime(0.001, ts + 0.3);
+        o.connect(g); g.connect(audioCtx.destination); o.start(ts); o.stop(ts + 0.32);
+      });
+    } else if (type === "deny") {
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+      o.type = "sawtooth"; o.frequency.setValueAtTime(160, t); o.frequency.exponentialRampToValueAtTime(70, t + 0.18);
+      g.gain.setValueAtTime(0.05, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
+      o.connect(g); g.connect(audioCtx.destination); o.start(t); o.stop(t + 0.22);
+    }
+  } catch (e) {}
+}
+
+/* ---------------- networking ---------------- */
+
+async function api(path, payload) {
+  const opt = payload ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) } : {};
+  const res = await fetch(path, opt);
+  return res.json();
+}
+
+let pollTimer = null;
+async function pollState() {
+  try {
+    const data = await api("/state?code=" + encodeURIComponent(me.code));
+    if (data.error) return;
+    lastState = data;
+    if (data.status === "won") { showWin(); return; }
+    // merge logs
+    if (data.log && data.log.length) {
+      if (!logSeen) logSeen = new Set();
+      for (const line of data.log) { if (!logSeen.has(line)) { logSeen.add(line); } }
+    }
+    if (data.day !== state.day) {
+      state = data;
+      play("day");
+      sfx("chime");
+      closeModal();
+    } else {
+      state = data;
+    }
+    render();
+    updateHUD();
+  } catch (e) { setConn(false); }
+}
+
+function startPolling() {
+  if (pollTimer) clearInterval(pollTimer);
+  setConn(true);
+  pollTimer = setInterval(pollState, 700);
+}
+function setConn(ok) { document.getElementById("connDot").classList.toggle("off", !ok); }
+
+/* ---------------- title screen ---------------- */
+
+function makeCode() {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  let s = ""; for (let i = 0; i < 4; i++) s += chars[Math.floor(Math.random() * chars.length)];
+  return s;
+}
+
+document.getElementById("joinBtn").addEventListener("click", joinGame);
+document.getElementById("nameInput").addEventListener("keydown", e => { if (e.key === "Enter") joinGame(); });
+document.getElementById("codeInput").addEventListener("keydown", e => { if (e.key === "Enter") joinGame(); });
+
+async function joinGame() {
+  const name = (document.getElementById("nameInput").value || "").trim() || "Wanderer";
+  const code = (document.getElementById("codeInput").value || "").trim().toUpperCase();
+  const finalCode = code || makeCode();
+  try {
+    const data = await api("/join", { code: finalCode, name });
+    if (data.error) { alert(data.error); return; }
+    me = { pid: data.pid, name, code: finalCode };
+    state = data.state;
+    document.getElementById("titleScreen").classList.add("hidden");
+    document.getElementById("gameScreen").classList.remove("hidden");
+    resizeCanvas();
+    play("join");
+    startPolling();
+  } catch (e) {
+    alert("Could not reach the manor. Is the server running?");
+  }
+}
+
+/* ---------------- canvas ---------------- */
+
+canvas = document.getElementById("gameCanvas");
+ctx = canvas.getContext("2d");
+
+function resizeCanvas() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const rect = canvas.getBoundingClientRect();
+  canvas.width = Math.floor(rect.width * dpr);
+  canvas.height = Math.floor(rect.height * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  render();
+}
+window.addEventListener("resize", resizeCanvas);
+
+/* ---------------- first-person rendering ---------------- */
+
+function render() {
+  if (!state || !me) return;
+  const W = canvas.clientWidth, H = canvas.clientHeight;
+  ctx.clearRect(0, 0, W, H);
+
+  const mePlayer = state.players[me.pid];
+  if (!mePlayer) return;
+  const room = state.rooms[mePlayer.room];
+  if (!room) return;
+
+  bobT += 0.05;
+  const bob = Math.sin(bobT) * 2;
+
+  // ---- floor (tiled) ----
+  const floor = assets.floor;
+  if (floor) {
+    const fs = 64;
+    const ox = -((bob * 0.3) % fs) + (moveAnim ? 0 : 0);
+    for (let y = -fs; y < H + fs; y += fs) {
+      for (let x = -fs; x < W + fs; x += fs) {
+        ctx.drawImage(floor, x + ox, y + bob * 0.2, fs, fs);
+      }
+    }
+  } else {
+    ctx.fillStyle = "#101830"; ctx.fillRect(0, 0, W, H);
+  }
+
+  // ---- walls as a frame ----
+  const wall = assets.wall;
+  const wallW = Math.max(46, Math.min(W, H) * 0.14);
+  const doorSize = wallW * 0.7;
+
+  // determine door positions
+  const doors = room.doors; // N,S,E,W -> room id or null
+  // wall segments with gaps for doors
+  function drawWallWithGap(x, y, w, h, gapAt, gapSize, horizontal) {
+    if (!wall) { ctx.fillStyle = "#1b2742"; ctx.fillRect(x, y, w, h); return; }
+    const ts = 32;
+    const drawTex = (rx, ry, rw, rh) => {
+      for (let ty = 0; ty < rh; ty += ts) for (let tx = 0; tx < rw; tx += ts) {
+        ctx.drawImage(wall, rx + tx, ry + ty, Math.min(ts, rw - tx), Math.min(ts, rh - ty));
+      }
+    };
+    if (horizontal) {
+      // gap centered
+      const gapStart = x + (w - gapSize) / 2;
+      drawTex(x, y, gapAt - gapStart, h);
+      drawTex(gapStart + gapSize, y, w - (gapStart + gapSize - x), h);
+    } else {
+      const gapStart = y + (h - gapSize) / 2;
+      drawTex(x, y, w, gapAt - gapStart);
+      drawTex(x, gapStart + gapSize, w, h - (gapStart + gapSize - y));
+    }
+  }
+
+  // top wall (N), bottom (S), left (W), right (E)
+  const cx = W / 2, cy = H / 2;
+  // N wall
+  if (doors.N !== null && doors.N !== undefined) {
+    drawWallWithGap(0, 0, W, wallW, 0, doorSize, true);
+    drawDoorSprite(cx - doorSize / 2, 0, doorSize, doorSize, "N");
+  } else {
+    drawTexFull(0, 0, W, wallW, wall);
+  }
+  // S wall
+  if (doors.S !== null && doors.S !== undefined) {
+    drawWallWithGap(0, H - wallW, W, wallW, 0, doorSize, true);
+    drawDoorSprite(cx - doorSize / 2, H - doorSize, doorSize, doorSize, "S");
+  } else {
+    drawTexFull(0, H - wallW, W, wallW, wall);
+  }
+  // W wall
+  if (doors.W !== null && doors.W !== undefined) {
+    drawWallWithGap(0, wallW, wallW, H - 2 * wallW, 0, doorSize, false);
+    drawDoorSprite(0, cy - doorSize / 2, doorSize, doorSize, "W");
+  } else {
+    drawTexFull(0, wallW, wallW, H - 2 * wallW, wall);
+  }
+  // E wall
+  if (doors.E !== null && doors.E !== undefined) {
+    drawWallWithGap(W - wallW, wallW, wallW, H - 2 * wallW, 0, doorSize, false);
+    drawDoorSprite(W - doorSize, cy - doorSize / 2, doorSize, doorSize, "E");
+  } else {
+    drawTexFull(W - wallW, wallW, wallW, H - 2 * wallW, wall);
+  }
+
+  // ---- room object (centered) ----
+  const objScale = Math.min(W, H) * 0.34;
+  let objImg = null, objGlow = null;
+  if (room.kind === "key" && !room.solved) { objImg = assets.key; }
+  else if (room.kind === "puzzle" && !room.solved) { objImg = assets.pedestal; }
+  else if (room.kind === "plate") { objImg = assets.plates; }
+  else if (room.kind === "chamber") { objImg = assets.chamber_door; }
+
+  if (objImg) {
+    const ow = objScale, oh = objScale * (objImg.height / objImg.width);
+    const ox = cx - ow / 2, oy = cy - oh / 2 + bob * 0.4;
+    // glow
+    ctx.save();
+    ctx.globalAlpha = 0.35;
+    const grad = ctx.createRadialGradient(cx, cy, 10, cx, cy, ow * 0.7);
+    grad.addColorStop(0, room.kind === "chamber" ? "rgba(240,212,136,0.5)" : "rgba(90,127,214,0.35)");
+    grad.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(ox - ow * 0.3, oy - oh * 0.3, ow * 1.6, oh * 1.6);
+    ctx.restore();
+    ctx.drawImage(objImg, ox, oy, ow, oh);
+  }
+
+  // ---- torches in corners ----
+  if (assets.torch) {
+    const ts = wallW * 0.5;
+    const corners = [[wallW * 0.6, wallW * 0.4], [W - wallW * 0.6 - ts, wallW * 0.4],
+                     [wallW * 0.6, H - wallW * 0.6 - ts], [W - wallW * 0.6 - ts, H - wallW * 0.6 - ts]];
+    corners.forEach((p, i) => {
+      const flick = 0.75 + Math.sin(bobT * 2 + i) * 0.15;
+      ctx.globalAlpha = flick;
+      ctx.drawImage(assets.torch, p[0], p[1], ts, ts);
+      ctx.globalAlpha = 1;
+    });
+  }
+
+  // ---- vignette ----
+  const vg = ctx.createRadialGradient(cx, cy, Math.min(W, H) * 0.3, cx, cy, Math.max(W, H) * 0.75);
+  vg.addColorStop(0, "rgba(0,0,0,0)");
+  vg.addColorStop(1, "rgba(0,0,0,0.65)");
+  ctx.fillStyle = vg;
+  ctx.fillRect(0, 0, W, H);
+
+  // ---- room transition fade ----
+  if (moveAnim) {
+    const k = (performance.now() - moveAnim.t0) / moveAnim.dur;
+    if (k >= 1) { moveAnim = null; }
+    else {
+      const a = k < 0.5 ? k * 2 : (1 - k) * 2;
+      ctx.fillStyle = "rgba(3,5,12," + (a * 0.92) + ")";
+      ctx.fillRect(0, 0, W, H);
+    }
+  }
+
+  // ---- minimap (bottom-left, above controls) ----
+  drawMinimap(W, H);
+}
+
+function drawTexFull(x, y, w, h, tex) {
+  if (!tex) { ctx.fillStyle = "#1b2742"; ctx.fillRect(x, y, w, h); return; }
+  const ts = 32;
+  for (let ty = 0; ty < h; ty += ts) for (let tx = 0; tx < w; tx += ts) {
+    ctx.drawImage(tex, x + tx, y + ty, Math.min(ts, w - tx), Math.min(ts, h - tx));
+  }
+}
+
+function drawDoorSprite(x, y, w, h, dir) {
+  // choose door or gate image
+  const chamber = state.rooms[state.chamberId];
+  let img = assets.door;
+  // if this door leads to the chamber and gate is closed, show gate
+  const target = roomDoorTarget(dir);
+  if (target !== null && state.rooms[target] && state.rooms[target].kind === "chamber") {
+    if (chamber && chamber.plate_gate && !chamber.plates_satisfied) img = assets.gate;
+    else img = assets.chamber_door;
+  }
+  if (!img) img = assets.door;
+  if (img) ctx.drawImage(img, x, y, w, h);
+}
+
+function roomDoorTarget(dir) {
+  const mePlayer = state.players[me.pid];
+  if (!mePlayer) return null;
+  const room = state.rooms[mePlayer.room];
+  return room ? room.doors[dir] : null;
+}
+
+/* ---------------- minimap ---------------- */
+
+function drawMinimap(W, H) {
+  const rooms = state.rooms;
+  const ids = Object.keys(rooms).map(Number);
+  const xs = ids.map(r => rooms[r].x), ys = ids.map(r => rooms[r].y);
+  const minX = Math.min(...xs), maxX = Math.max(...xs);
+  const minY = Math.min(...ys), maxY = Math.max(...ys);
+  const cols = maxX - minX + 1, rows = maxY - minY + 1;
+  const size = Math.min(150, Math.max(90, Math.min(cols, rows) * 12));
+  const cell = size / Math.max(cols, rows);
+  const mx = 16, my = H - size - 46;
+
+  ctx.save();
+  // panel bg
+  if (assets.ui_panel) {
+    ctx.globalAlpha = 0.85;
+    ctx.drawImage(assets.ui_panel, mx - 6, my - 6, size + 12, size + 12);
+    ctx.globalAlpha = 1;
+  } else {
+    ctx.fillStyle = "rgba(5,7,15,0.6)";
+    ctx.fillRect(mx - 4, my - 4, size + 8, size + 8);
+  }
+
+  // rooms
+  for (const r of ids) {
+    const room = rooms[r];
+    const px = mx + (room.x - minX) * cell + cell / 2;
+    const py = my + (room.y - minY) * cell + cell / 2;
+    if (room.kind === "chamber") {
+      ctx.fillStyle = "#f0d488";
+      ctx.beginPath(); ctx.arc(px, py, cell * 0.5, 0, Math.PI * 2); ctx.fill();
+    } else if (room.kind === "key" && !room.solved) {
+      ctx.fillStyle = "#6fbf73"; ctx.fillRect(px - cell * 0.3, py - cell * 0.3, cell * 0.6, cell * 0.6);
+    } else if (room.kind === "puzzle" && !room.solved) {
+      ctx.fillStyle = "#b07fe0"; ctx.fillRect(px - cell * 0.3, py - cell * 0.3, cell * 0.6, cell * 0.6);
+    } else if (room.kind === "plate") {
+      ctx.fillStyle = "#e06c5c"; ctx.fillRect(px - cell * 0.3, py - cell * 0.3, cell * 0.6, cell * 0.6);
+    } else {
+      ctx.fillStyle = "#2a3550"; ctx.fillRect(px - cell * 0.25, py - cell * 0.25, cell * 0.5, cell * 0.5);
+    }
+  }
+  // doors (lines)
+  ctx.strokeStyle = "rgba(111,143,208,0.5)";
+  ctx.lineWidth = 1;
+  for (const r of ids) {
+    const room = rooms[r];
+    const px = mx + (room.x - minX) * cell + cell / 2;
+    const py = my + (room.y - minY) * cell + cell / 2;
+    for (const d of ["N", "S", "E", "W"]) {
+      const to = room.doors[d];
+      if (to === null || to === undefined) continue;
+      const t = rooms[to];
+      const dx = (t.x - room.x), dy = (t.y - room.y);
+      if (Math.abs(dx) + Math.abs(dy) !== 1) continue;
+      ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px + dx * cell, py + dy * cell); ctx.stroke();
+    }
+  }
+  // players
+  for (const pid in state.players) {
+    const p = state.players[pid];
+    if (!p.alive) continue;
+    const room = rooms[p.room];
+    if (!room) continue;
+    const px = mx + (room.x - minX) * cell + cell / 2;
+    const py = my + (room.y - minY) * cell + cell / 2;
+    const color = PLAYER_COLORS[pid % PLAYER_COLORS.length];
+    ctx.fillStyle = color;
+    ctx.shadowColor = color; ctx.shadowBlur = 6;
+    ctx.beginPath(); ctx.arc(px, py, cell * 0.45, 0, Math.PI * 2); ctx.fill();
+    ctx.shadowBlur = 0;
+  }
+  ctx.restore();
+}
+
+/* ---------------- compass (direction to chamber) ---------------- */
+
+function updateCompass() {
+  if (!state || !me) return;
+  const mePlayer = state.players[me.pid];
+  if (!mePlayer) return;
+  const rooms = state.rooms;
+  const start = mePlayer.room;
+  const goal = state.chamberId;
+  const path = bfsPath(rooms, start, goal);
+  let angle = 0;
+  if (path && path.length >= 2) {
+    const cur = rooms[path[0]], nxt = rooms[path[1]];
+    const dx = nxt.x - cur.x, dy = nxt.y - cur.y;
+    // canvas: y down. N = -y => up = -90deg
+    if (dx === 1) angle = 0;       // E
+    else if (dx === -1) angle = 180; // W
+    else if (dy === 1) angle = 90;   // S
+    else if (dy === -1) angle = -90; // N
+  }
+  document.getElementById("compassArrow").style.transform = "rotate(" + angle + "deg)";
+}
+
+function bfsPath(rooms, start, goal) {
+  const prev = {}; prev[start] = null;
+  const q = [start];
+  while (q.length) {
+    const c = q.shift();
+    if (c === goal) break;
+    const r = rooms[c];
+    for (const d in r.doors) {
+      const n = r.doors[d];
+      if (n !== null && n !== undefined && !(n in prev)) { prev[n] = c; q.push(n); }
+    }
+  }
+  if (!(goal in prev)) return [];
+  const path = []; let c = goal;
+  while (c !== null && c !== undefined) { path.push(c); c = prev[c]; }
+  return path.reverse();
+}
+
+/* ---------------- input: movement ---------------- */
+
+const keyMap = {
+  ArrowUp: "N", ArrowDown: "S", ArrowLeft: "W", ArrowRight: "E",
+  KeyW: "N", KeyS: "S", KeyA: "W", KeyD: "E",
+};
+
+window.addEventListener("keydown", e => {
+  if (!state || !me) return;
+  if (e.code in keyMap) {
+    e.preventDefault();
+    tryMove(keyMap[e.code]);
+  } else if (e.code === "KeyE") {
+    e.preventDefault();
+    interact();
+  }
+});
+
+async function tryMove(dir) {
+  if (!state || !me || moveAnim) return;
+  const mePlayer = state.players[me.pid];
+  if (!mePlayer) return;
+  const room = state.rooms[mePlayer.room];
+  const target = room.doors[dir];
+  if (target === null || target === undefined) {
+    sfx("deny"); play("blocked", 0.6);
+    return;
+  }
+  const nr = state.rooms[target];
+  if (nr.kind === "chamber") {
+    const chamber = state.rooms[state.chamberId];
+    if (chamber.plate_gate && !chamber.plates_satisfied) {
+      sfx("deny"); play("blocked", 0.6);
+      return;
+    }
+    if (!mePlayer.has_key) {
+      sfx("deny"); play("blocked", 0.6);
+      return;
+    }
+  }
+  // animate transition
+  sfx("step");
+  moveAnim = { t0: performance.now(), dur: 260 };
+  setTimeout(() => sfx("door"), 130);
+  const data = await api("/action", { code: me.code, pid: me.pid, action: { kind: "move", room: target } });
+  if (data.ok && data.state) {
+    state = data.state;
+    if (nr.kind === "chamber") {
+      play("chamber");
+      sfx("chime");
+    }
+    if (nr.puzzle && nr.puzzle.type === "rune" && !nr.solved) {
+      // auto-prompt rune
+    }
+    render();
+    updateHUD();
+  }
+}
+
+/* ---------------- interaction ---------------- */
+
+function currentRoom() {
+  if (!state || !me) return null;
+  const p = state.players[me.pid];
+  return p ? state.rooms[p.room] : null;
+}
+
+function interact() {
+  const room = currentRoom();
+  if (!room) return;
+  if (room.kind === "key" && !room.solved) {
+    doAction({ kind: "pick_key" }, "key");
+  } else if (room.puzzle && room.puzzle.type === "rune" && !room.solved) {
+    openRuneModal();
+  } else {
+    sfx("deny");
+  }
+}
+
+async function doAction(action, audioName) {
+  const data = await api("/action", { code: me.code, pid: me.pid, action });
+  if (data.ok && data.state) {
+    state = data.state;
+    const r = data.result || {};
+    if (audioName) play(audioName);
+    if (r.solved) sfx("chime");
+    if (r.wrong) { play("wrong"); }
+    if (r.got_key) sfx("chime");
+    render();
+    updateHUD();
+  }
+}
+
+/* ---------------- interaction prompt ---------------- */
+
+function updatePrompt() {
+  const room = currentRoom();
+  const el = document.getElementById("prompt");
+  const txt = document.getElementById("promptTxt");
+  if (!room) { el.classList.remove("show"); return; }
+  let label = null;
+  if (room.kind === "key" && !room.solved) label = "Take the key";
+  else if (room.puzzle && room.puzzle.type === "rune" && !room.solved) label = "Examine the rune lock";
+  else if (room.kind === "chamber") {
+    const chamber = state.rooms[state.chamberId];
+    if (chamber.plate_gate && !chamber.plates_satisfied) label = "Gate is sealed";
+    else label = "Enter the chamber";
+  } else if (room.kind === "plate") {
+    const chamber = state.rooms[state.chamberId];
+    label = chamber.plates_satisfied ? "Gate is open" : "Stand on the plates";
+  }
+  if (label) { txt.textContent = label; el.classList.add("show"); }
+  else el.classList.remove("show");
+}
+
+/* ---------------- rune modal ---------------- */
+
+function openRuneModal() {
+  const room = currentRoom();
+  if (!room || !room.puzzle || room.solved) return;
+  runeGuess = [0, 0, 0];
+  buildRuneRow();
+  document.getElementById("runeResult").textContent = "";
+  document.getElementById("runeResult").className = "rune-result";
+  document.getElementById("modal").classList.remove("hidden");
+}
+function closeModal() { document.getElementById("modal").classList.add("hidden"); }
+
+function buildRuneRow() {
+  const row = document.getElementById("runeRow");
+  row.innerHTML = "";
+  for (let i = 0; i < 3; i++) {
+    const slot = document.createElement("div");
+    slot.className = "rune-slot";
+    const sym = document.createElement("div");
+    sym.className = "rune-symbol";
+    sym.textContent = SYMBOLS[runeGuess[i]];
+    sym.addEventListener("click", () => {
+      runeGuess[i] = (runeGuess[i] + 1) % SYMBOLS.length;
+      sym.textContent = SYMBOLS[runeGuess[i]];
+    });
+    slot.appendChild(sym);
+    row.appendChild(slot);
+  }
+}
+
+document.getElementById("runeSubmit").addEventListener("click", async () => {
+  const room = currentRoom();
+  if (!room || !room.puzzle || room.solved) return;
+  await doAction({ kind: "rune", guess: runeGuess.slice() }, null);
+  const r = (await api("/state?code=" + encodeURIComponent(me.code))).rooms;
+  const cur = currentRoom();
+  if (cur && cur.solved) { closeModal(); }
+  else if (cur && cur.puzzle) { flashRuneResult("The runes do not match.", true); }
+});
+
+function flashRuneResult(msg, bad) {
+  const el = document.getElementById("runeResult");
+  el.textContent = msg;
+  el.className = "rune-result " + (bad ? "bad" : "ok");
+}
+document.getElementById("runeClose").addEventListener("click", closeModal);
+
+/* ---------------- HUD ---------------- */
+
+function updateHUD() {
+  if (!state || !me) return;
+  // day pips
+  for (let i = 1; i <= 3; i++) {
+    const pip = document.getElementById("pip" + i);
+    pip.classList.toggle("on", state.day >= i);
+  }
+  document.getElementById("dayLabel").textContent = "Day " + state.day;
+  // key count
+  const p = state.players[me.pid];
+  document.getElementById("keyNum").textContent = p && p.has_key ? 1 : 0;
+  if (assets.key) document.getElementById("keyIcon").src = assets.key.src;
+  // compass
+  updateCompass();
+  // prompt
+  updatePrompt();
+  // roster
+  const roster = document.getElementById("roster");
+  roster.innerHTML = "";
+  for (const pid in state.players) {
+    const pl = state.players[pid];
+    if (!pl.alive) continue;
+    const row = document.createElement("div");
+    row.className = "pRow" + (pid == me.pid ? " me" : "");
+    const color = PLAYER_COLORS[pid % PLAYER_COLORS.length];
+    row.innerHTML = `<span class="dot" style="background:${color};color:${color}"></span><span>${pl.name}</span>`;
+    roster.appendChild(row);
+  }
+}
+
+function showWin() {
+  if (pollTimer) clearInterval(pollTimer);
+  setConn(false);
+  play("win");
+  sfx("chime");
+  const el = document.getElementById("modal");
+  el.classList.remove("hidden");
+  el.innerHTML = `<div class="modal-card">
+    <h2>THE MANOR YIELDS</h2>
+    <div class="sub">All three days are cleared. The shifting corridors are yours.</div>
+    <div class="modal-btns"><button class="btn" onclick="location.reload()">New Dawn</button></div>
+  </div>`;
+}
+
+/* ---------------- animation loop ---------------- */
+
+function loop() {
+  if (state) { render(); }
+  requestAnimationFrame(loop);
+}
+
+/* ---------------- boot ---------------- */
+
+(async function boot() {
+  await loadAll();
+  loop();
+})();
+</script>
+</body>
+</html>
